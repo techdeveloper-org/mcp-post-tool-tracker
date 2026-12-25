@@ -10,7 +10,9 @@ Responsibilities:
 3. Clear enforcement flags (task-breakdown, skill-selection) on appropriate tools
 4. Track context window usage estimation
 5. Enforce task update frequency (warn if >5 calls without TaskUpdate)
-6. Complexity-aware phase enforcement (complexity >= 6 requires phased execution)
+6. Complexity-aware phase warning (advisory): complexity >= 6 with no TaskCreate.
+   The value is final_decision.complexity of the engine's flow-trace.json, on a
+   1-10 scale (not the engine's 1-25 combined score)
 
 Backend: Direct file I/O (session-progress.json, tool-tracker.jsonl, flag files)
 Transport: stdio
@@ -21,6 +23,7 @@ Tools (6):
 """
 
 import json
+import os
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -82,6 +85,31 @@ PROGRESS_DELTA = {
 def _get_session_id() -> str:
     """Get current session ID via SessionIdResolver singleton."""
     return _session_resolver.get()
+
+
+def _engine_trace_file(session_id: str) -> Path:
+    """Return the path of the flow-trace.json the engine wrote.
+
+    Mirrors ai-native-sdlc-engine: the session ID comes from the engine's pointer
+    (memory/.current-session.json under CLAUDE_HOME or ~/.claude) when there is
+    one, else from ``session_id``. The trace is under SDLC_HOME, then
+    CLAUDE_HOME, then ~/.sdlc when it exists or ~/.claude does not, else
+    ~/.claude.
+
+    Args:
+        session_id: This server's own session ID, used as the fallback.
+
+    Returns:
+        The trace path; it may not exist.
+    """
+    claude = Path.home() / ".claude"
+    pointer = Path(os.environ.get("CLAUDE_HOME") or claude) / "memory" / ".current-session.json"
+    session_id = SessionIdResolver._read_session_id(pointer, "current_session_id") or session_id
+    home = os.environ.get("SDLC_HOME") or os.environ.get("CLAUDE_HOME")
+    if not home:
+        sdlc = Path.home() / ".sdlc"
+        home = sdlc if sdlc.exists() or not claude.exists() else claude
+    return Path(home) / "memory" / "logs" / "sessions" / Path(session_id).name / "flow-trace.json"
 
 
 def _default_progress() -> dict:
@@ -192,8 +220,8 @@ def track_tool_usage(
         # subject to the compare-and-swap race below, so a single read here
         # -- reused across any retry of the state update -- is correct.
         complexity = 0
-        if session_id:
-            trace_file = LOGS_PATH / "sessions" / session_id / "flow-trace.json"
+        trace_file = _engine_trace_file(session_id)
+        if trace_file.parent.name not in ("", "sessions"):
             try:
                 trace = json.loads(trace_file.read_text(encoding="utf-8"))
                 if isinstance(trace, list) and trace:
@@ -344,8 +372,8 @@ def track_tool_usage(
         if complexity >= 6 and state.get("tasks_created", 0) == 0:
             if tool_name in ("Write", "Edit", "NotebookEdit"):
                 warnings.append(
-                    f"Complexity={complexity} but 0 tasks created - "
-                    "phased execution required for complexity >= 6"
+                    f"Complexity={complexity} (scale 1-10) but 0 tasks created - "
+                    "phased execution is advised for complexity >= 6 (advisory)"
                 )
 
         return to_json({
