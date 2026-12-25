@@ -228,12 +228,12 @@ print(f"Files modified:   {stats['files_modified']}")
 
 This server sits at position 7 in the MCP server stack and cooperates with two other servers:
 
-- **mcp-session-mgr** — writes `.current-session.json` and `flow-trace.json` that this server reads for session ID resolution and complexity scoring
+- **mcp-session-mgr** — the engine's `memory/.current-session.json` and `memory/logs/sessions/<session>/flow-trace.json` are read for complexity, from `SDLC_HOME`, `CLAUDE_HOME`, `~/.sdlc` or `~/.claude`
 - **mcp-pre-tool-gate** — sets `task-breakdown-pending` and `skill-selection-pending` enforcement flags that this server clears when qualifying tools (`TaskCreate`, `Skill`) are invoked
 
 ### Progress Delta Reference
 
-The server applies the following base progress deltas per tool call. At complexity >= 8 the delta is halved; at complexity >= 15 it is quartered (minimum 1).
+The server applies the following base progress deltas per tool call. Complexity is `final_decision.complexity` from the engine's flow-trace, on a 1-10 scale. At complexity >= 8 the delta is halved (minimum 1); the quartering step at >= 15 cannot be reached on that scale.
 
 | Tool | Base Delta |
 |------|-----------|
